@@ -10,10 +10,8 @@ import type { ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "./context/AuthContext";
 import { supabase } from "./lib/supabase";
-import {
-  hasPendingResidentVerification,
-  initialConfirmationCallback,
-} from "./lib/residentAuthCallback";
+import { initialConfirmationCallback } from "./lib/residentAuthCallback";
+import { readPendingResidentVerification } from "./lib/pendingResidentVerification";
 
 import UserTypeSelection from "./pages/UserTypeSelection";
 import ResidentAuth from "./pages/ResidentAuth";
@@ -143,7 +141,7 @@ export default function App() {
           navigateHash(
             data
               ? "/resident/dashboard"
-              : hasPendingResidentVerification(userId)
+              : readPendingResidentVerification(userId)
                 ? "/resident/census"
                 : "/resident/register",
             true,
@@ -351,6 +349,7 @@ export default function App() {
   } else if (path === "/resident/register") {
     page = (
       <ResidentRegistration
+        key={userId}
         email=""
         onDashboard={() => navigate("/resident/census")}
         onBack={goBack}
@@ -359,6 +358,7 @@ export default function App() {
   } else if (path === "/resident/census") {
     page = (
       <CensusForm
+        key={`${userId}:${new URLSearchParams(route.split("?")[1] ?? "").get("mode") ?? "create"}`}
         onDashboard={() => navigate("/resident/dashboard")}
         onLogout={() => void handleLogout()}
         registerNavigationGuard={registerNavigationGuard}
@@ -367,6 +367,7 @@ export default function App() {
   } else if (path === "/resident/dashboard") {
     page = (
       <ResidentDashboard
+        key={userId}
         tab={new URLSearchParams(route.split("?")[1] ?? "").get("tab")}
         onLogout={() => void handleLogout()}
         onEdit={() => navigate("/resident/census?mode=edit")}

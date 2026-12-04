@@ -22,6 +22,12 @@ import { censusDraftPayload } from "../lib/censusDraft";
 import type { Json } from "../types/database";
 import { useAuth } from "../context/AuthContext";
 import { supabase } from "../lib/supabase";
+import {
+  clearSubmittedResidentVerification,
+  readPendingResidentVerification,
+  verificationExpired,
+  type StoredVerification,
+} from "../lib/pendingResidentVerification";
 import type {
   CategoryRow,
   EducationLevel,
@@ -49,22 +55,10 @@ type TenurialStatus =
   | "Renter"
   | "Landlord/Landlady";
 
-interface StoredVerification {
-  userId?: string;
-  idType: string;
-  frontImagePath: string;
-  backImagePath: string;
-  capturedFacePath?: string | null;
-  isMatched: boolean;
-  matchDistance: number;
-  similarityScore?: number;
-  livenessPassed?: boolean;
-  livenessActions?: string[];
-  recommendation?: string;
-  idQuality?: Record<string, number>;
-  verificationStatus?: "passed" | "skipped";
-  verificationReason?: string;
-  deviceType?: string;
+async function removeUnusedUploads(uploads: { bucket: string; path: string }[]) {
+  for (const { bucket, path } of uploads) {
+    try { await supabase.storage.from(bucket).remove([path]); } catch { /* The server retries abandoned uploads. */ }
+  }
 }
 
 interface CensusFormProps {
@@ -236,6 +230,7 @@ export default function CensusForm({
   const [capturedFacePreview, setCapturedFacePreview] = useState("");
   const [existingVerification, setExistingVerification] =
     useState<StoredVerification | null>(null);
+  const [idBackRevision, setIdBackRevision] = useState(0);
   const [liveVerificationResult, setLiveVerificationResult] =
     useState<FaceVerificationResult | null>(null);
   const isEditMode =
@@ -251,46 +246,51 @@ export default function CensusForm({
         ...current,
         email_address: accountEmail ?? "",
       }));
-    const verificationKey = `pendingResidentVerification:${userId}`;
-    const rawVerification = window.sessionStorage.getItem(verificationKey);
-    if (rawVerification) {
-      try {
-        const verification = JSON.parse(rawVerification) as StoredVerification;
-        if (verification.userId && verification.userId !== userId)
-          throw new Error("Verification belongs to another account.");
-        setExistingVerification(verification);
-        if (
-          GOVERNMENT_ID_OPTIONS.includes(
-            verification.idType as (typeof GOVERNMENT_ID_OPTIONS)[number],
-          )
-        ) {
-          setGovernmentIdType(verification.idType);
-          setOtherGovernmentIdType("");
-        } else {
-          setGovernmentIdType("Other");
-          setOtherGovernmentIdType(verification.idType);
-        }
-        void Promise.all([
-          supabase.storage
-            .from("resident-verification")
-            .createSignedUrl(verification.frontImagePath, 3600),
-          supabase.storage
-            .from("resident-verification")
-            .createSignedUrl(verification.backImagePath, 3600),
-          verification.capturedFacePath
-            ? supabase.storage
-                .from("resident-verification")
-                .createSignedUrl(verification.capturedFacePath, 3600)
-            : Promise.resolve({ data: null, error: null }),
-        ]).then(([front, back, face]) => {
-          setGovernmentIdFrontPreview(front.data?.signedUrl ?? "");
-          setGovernmentIdBackPreview(back.data?.signedUrl ?? "");
-          setCapturedFacePreview(face.data?.signedUrl ?? "");
-        });
-      } catch {
-        window.sessionStorage.removeItem(verificationKey);
+    const verification = !isEditMode && readPendingResidentVerification(userId);
+    let active = true;
+    if (verification) {
+      setExistingVerification(verification);
+      if (
+        GOVERNMENT_ID_OPTIONS.includes(
+          verification.idType as (typeof GOVERNMENT_ID_OPTIONS)[number],
+        )
+      ) {
+        setGovernmentIdType(verification.idType);
+        setOtherGovernmentIdType("");
+      } else {
+        setGovernmentIdType("Other");
+        setOtherGovernmentIdType(verification.idType);
       }
+      void Promise.all([
+        supabase.storage
+          .from("resident-verification")
+          .createSignedUrl(verification.frontImagePath, 3600),
+        supabase.storage
+          .from("resident-verification")
+          .createSignedUrl(verification.backImagePath, 3600),
+        verification.capturedFacePath
+          ? supabase.storage
+              .from("resident-verification")
+              .createSignedUrl(verification.capturedFacePath, 3600)
+          : Promise.resolve({ data: null, error: null }),
+      ]).then(([front, back, face]) => {
+        if (!active) return;
+        setGovernmentIdFrontPreview((current) =>
+          current.startsWith("blob:") ? current : front.data?.signedUrl ?? "",
+        );
+        setGovernmentIdBackPreview((current) =>
+          current.startsWith("blob:") ? current : back.data?.signedUrl ?? "",
+        );
+        setCapturedFacePreview((current) =>
+          current.startsWith("blob:") ? current : face.data?.signedUrl ?? "",
+        );
+        if (front.error || back.error || face.error)
+          setError("Some saved verification photos could not load. Reload to retry, or attach new photos.");
+      });
     }
+    return () => {
+      active = false;
+    };
   }, [isEditMode, userId, accountEmail]);
 
   const loadExistingResident = useCallback(async () => {
@@ -643,6 +643,13 @@ export default function CensusForm({
     }
     setError(null);
     const preview = URL.createObjectURL(file);
+    if (kind === "front" || kind === "back") {
+      setLiveVerificationResult(null);
+      setCapturedFaceFile(null);
+      if (capturedFacePreview.startsWith("blob:"))
+        URL.revokeObjectURL(capturedFacePreview);
+      setCapturedFacePreview("");
+    }
     if (kind === "front") {
       if (governmentIdFrontPreview.startsWith("blob:"))
         URL.revokeObjectURL(governmentIdFrontPreview);
@@ -654,6 +661,7 @@ export default function CensusForm({
       if (governmentIdBackPreview.startsWith("blob:"))
         URL.revokeObjectURL(governmentIdBackPreview);
       setGovernmentIdBack(file);
+      setIdBackRevision((value) => value + 1);
       setGovernmentIdBackPreview(preview);
       clearFieldError("governmentIdBack");
     } else {
@@ -840,6 +848,14 @@ export default function CensusForm({
       return;
     }
 
+    if (
+      !isEditMode && verificationExpired(existingVerification) &&
+      !(governmentIdFront && governmentIdBack && capturedFaceFile)
+    ) {
+      setError("Your saved verification expired. Reattach both sides of your ID and complete live verification again.");
+      return;
+    }
+
     submitting.current = true;
     setLoading(true);
     try {
@@ -870,23 +886,10 @@ export default function CensusForm({
       setLoading(false);
     }
 
-    const verificationKey = `pendingResidentVerification:${userId}`;
-    let pendingVerification: StoredVerification | null = null;
-    const pendingVerificationRaw = sessionStorage.getItem(verificationKey);
-    if (pendingVerificationRaw) {
-      try {
-        const parsed = JSON.parse(pendingVerificationRaw) as StoredVerification;
-        if (parsed.userId && parsed.userId !== userId)
-          throw new Error("Verification belongs to another account.");
-        pendingVerification = parsed;
-      } catch {
-        sessionStorage.removeItem(verificationKey);
-      }
-    }
-    if (!pendingVerification && existingVerification)
-      pendingVerification = existingVerification;
+    const pendingVerification = existingVerification;
 
     setLoading(true);
+    let checkingSave = false;
     const newUploads: Array<{ bucket: string; path: string }> = [];
     const replacedUploads: Array<{ bucket: string; path: string }> = [];
     try {
@@ -1123,7 +1126,8 @@ export default function CensusForm({
             }
           : null;
 
-      const { data: savedResident, error: saveError } = await supabase.rpc(
+      checkingSave = true;
+      const { data: savedResident, error: saveError, status } = await supabase.rpc(
         "save_resident_census",
         {
           p_resident: residentValues,
@@ -1132,7 +1136,11 @@ export default function CensusForm({
           p_face_verification: faceVerificationValues,
         },
       );
-      if (saveError) throw saveError;
+      if (saveError) {
+        // Only a definite client or database rejection allows immediate cleanup.
+        if (status >= 400 && status < 500 && status !== 408) checkingSave = false;
+        throw saveError;
+      }
       const saved = savedResident as {
         id?: string;
         tracking_number?: string;
@@ -1142,23 +1150,25 @@ export default function CensusForm({
 
       censusSaved.current = true;
       setTrackingNumber(saved.tracking_number ?? trackingNumber);
-      sessionStorage.removeItem(verificationKey);
-      sessionStorage.removeItem("pendingResidentVerification");
-      sessionStorage.setItem(
-        "residentDashboardNotice",
-        isEditMode
-          ? "Your census information was updated successfully."
-          : "Your census information was submitted successfully.",
-      );
+      clearSubmittedResidentVerification(userId, pendingVerification);
+      try {
+        sessionStorage.setItem(
+          "residentDashboardNotice",
+          isEditMode
+            ? "Your census information was updated successfully."
+            : "Your census information was submitted successfully.",
+        );
+      } catch { /* The saved record remains available in the dashboard. */ }
 
-      for (const upload of replacedUploads) {
-        await supabase.storage.from(upload.bucket).remove([upload.path]);
-      }
+      void removeUnusedUploads(replacedUploads);
       onDashboard();
     } catch (caughtError) {
-      for (const upload of newUploads) {
-        await supabase.storage.from(upload.bucket).remove([upload.path]);
+      if (checkingSave) {
+        setError("We couldn't confirm whether your census was saved. Check your dashboard before submitting again.");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
       }
+      void removeUnusedUploads(newUploads);
       const rawMessage =
         caughtError instanceof Error
           ? caughtError.message
@@ -1922,6 +1932,7 @@ export default function CensusForm({
               className={`mt-5 rounded-2xl ${fieldErrors.liveVerification ? "border border-red-500 bg-red-50 p-3" : ""}`}
             >
               <FaceIdentityVerification
+                key={idBackRevision}
                 idType={
                   governmentIdType === "Other"
                     ? otherGovernmentIdType.trim()
@@ -1950,23 +1961,6 @@ export default function CensusForm({
                     result.file ? URL.createObjectURL(result.file) : "",
                   );
                   clearFieldError("liveVerification");
-                  setExistingVerification((current) =>
-                    current
-                      ? {
-                          ...current,
-                          isMatched: result.matched,
-                          matchDistance: result.matchDistance,
-                          similarityScore: result.similarityScore,
-                          livenessPassed: result.livenessPassed,
-                          livenessActions: result.livenessActions,
-                          recommendation: result.recommendation,
-                          idQuality: result.idQuality,
-                          verificationStatus: result.verificationStatus,
-                          verificationReason: result.verificationReason,
-                          deviceType: result.deviceType,
-                        }
-                      : current,
-                  );
                 }}
               />
               {fieldErrors.liveVerification && (

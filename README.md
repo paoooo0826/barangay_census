@@ -6,27 +6,91 @@ review.
 
 ## Local development
 
-1. Install Node.js 22 or later.
+1. Install an up-to-date Node.js 22 LTS or newer.
 2. Copy `.env.example` to `.env`.
 3. Enter your Supabase project URL and anon key in `.env`.
 4. Install and start the project:
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
 Open the address displayed by Vite. The application is configured with the
-GitHub Pages base path `/barangay-census/`.
+GitHub Pages base path `/barangay_census/`.
 
 ## Database setup
 
-Use the ordered migration history in `supabase/migrations` for the current
-schema. The deployment uses Supabase project `pqpezqeagxeuetztwlam`. The expanded
-analytics/service migration is
-`20261010124936_expanded_analytics_shared_services_and_fee_snapshots.sql`.
-It has been applied to the connected project. The older root SQL files are
-historical setup scripts; do not rerun them over the current schema.
+For an existing BRIMS project, keep its data and apply only pending files in
+`supabase/migrations`. Do not run the bootstrap or the historical root SQL files.
+
+For a new Supabase project:
+
+1. Run [`supabase/bootstrap.sql`](supabase/bootstrap.sql) in the new project's SQL
+   Editor. It creates the prerequisites for the ordered migrations and refuses to
+   run over an existing BRIMS database.
+2. Install and sign in to the Supabase CLI. Initialize the repo with
+   `supabase init` if it does not have a config, then run the following with **CLI
+   v3**. With v2, replace `--remote` on the last two commands with `--linked`.
+
+   ```bash
+   supabase link --project-ref YOUR_NEW_PROJECT_REF
+   supabase db push --remote --dry-run
+   supabase db push --remote
+   ```
+
+3. Set the new project's URL and publishable or anon key in `.env` before
+   opening the app. Set the site's URL and auth redirect URLs in Supabase and
+   configure the auth email sender. Create the first approved administrator in
+   **Authentication → Users**, then give that user's ID an active row in
+   `public.admin_profiles`. The bootstrap creates no accounts.
+4. Run [the Storage retention check](supabase/tests/census_upload_retention.sql)
+   on a test project after applying migrations. It uses disposable fixtures
+   and rolls them back.
+
+## Verification upload retention
+
+Confirmed but unsubmitted verification can resume for seven days in the same
+browser after signing back into the same account. The browser checkpoint stores
+references, not photos or signed URLs. Denied camera access can be retried after
+the resident allows the site to use the camera.
+
+Deploy [the cleanup function](supabase/functions/brims-verification-cleanup/index.ts)
+after applying the upload retention migration. It only removes unlinked BRIMS
+uploads more than eight days old in the two census image buckets. A claimed
+upload cannot be attached to a census. The next scheduled run can retry a
+failed deletion, including when the resident never returns.
+
+1. Generate a long random token. Add it under `BRIMS_CLEANUP_TOKEN` in Edge
+   Function Secrets and add the same value in Vault as `brims_cleanup_token`.
+   Add your project's base URL in Vault as `brims_project_url`. Keep the token
+   and server-side keys out of the frontend and repository.
+2. Deploy the handler with custom request authentication:
+
+   ```bash
+   supabase functions deploy brims-verification-cleanup --project-ref YOUR_PROJECT_REF --no-verify-jwt
+   ```
+
+3. With Cron and `pg_net` enabled, create an hourly job using this SQL:
+
+   ```sql
+   select cron.schedule('brims-verification-cleanup', '17 * * * *', $job$
+     select net.http_post(
+       url := (select decrypted_secret from vault.decrypted_secrets where name = 'brims_project_url')
+         || '/functions/v1/brims-verification-cleanup',
+       headers := jsonb_build_object('Content-Type', 'application/json',
+         'x-brims-cleanup-token',
+         (select decrypted_secret from vault.decrypted_secrets where name = 'brims_cleanup_token')),
+       body := '{}'::jsonb
+     );
+   $job$);
+   ```
+
+   Verify a successful run in the function logs on a test project. The response
+   contains counts only. Do not delete Storage metadata with SQL or add a blanket
+   bucket expiration rule; submitted files use the same buckets. If object
+   versioning is enabled, deletion can leave previous versions behind; review
+   noncurrent-version retention separately.
 
 ## Publish with GitHub Pages
 
@@ -78,6 +142,7 @@ Replace `YOUR_GITHUB_USERNAME` with your GitHub username.
 ```bash
 npm ci
 npm run lint
+npm test
 npm run build
 ```
 
@@ -89,8 +154,7 @@ files.
 
 Camera access requires HTTPS or localhost. Vercel provides HTTPS. Face-api.js
 model weights currently load from jsDelivr, so live identity verification also
-requires an internet connection. Front and unspecified webcam previews use a
-selfie mirror so movement follows the user; rear-camera previews stay normal.
+requires an internet connection. Previews start unmirrored.
 Both screens offer a Mirror Preview toggle. Saved captures always retain the
 camera's original, unmirrored orientation so ID text remains readable. Head-turn
 instructions refer to the user's own left and right. Screens open fullscreen during

@@ -53,10 +53,8 @@ async function readAdminProfile(userId: string) {
 const PROFILE_ERROR =
   "Unable to check administrator access. Check your connection and retry.";
 
-function clearAccountTemporaryData(userId?: string) {
+function clearAccountTemporaryData() {
   sessionStorage.removeItem("pendingResidentVerification");
-  if (userId)
-    sessionStorage.removeItem(`pendingResidentVerification:${userId}`);
   sessionStorage.removeItem("residentDashboardNotice");
 }
 
@@ -94,7 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } catch {
           /* A local logout is still recognized. */
         }
-        clearAccountTemporaryData(id ?? undefined);
+        clearAccountTemporaryData();
         if (id && !deliberate)
           window.dispatchEvent(new Event("barangay:authentication-expired"));
       }
@@ -209,7 +207,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     const { error } = await supabase.auth.signOut();
     if (!error) {
-      clearAccountTemporaryData(userId ?? undefined);
+      clearAccountTemporaryData();
       setSession(null);
       setRecoveryUserId(null);
       setProfile({ userId: null, data: null, error: null });

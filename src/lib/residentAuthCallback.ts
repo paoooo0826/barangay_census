@@ -41,27 +41,3 @@ export function readConfirmationCallback(
 export const initialConfirmationCallback = readConfirmationCallback(
   window.location,
 );
-
-export function hasPendingResidentVerification(userId: string) {
-  try {
-    const pending = JSON.parse(
-      sessionStorage.getItem(`pendingResidentVerification:${userId}`) ?? "null",
-    );
-    return (
-      pending?.userId === userId &&
-      pending.verificationStatus === "passed" &&
-      pending.livenessPassed === true &&
-      typeof pending.idType === "string" &&
-      Boolean(pending.idType.trim()) &&
-      [
-        pending.frontImagePath,
-        pending.backImagePath,
-        pending.capturedFacePath,
-      ].every(
-        (path) => typeof path === "string" && path.startsWith(`${userId}/`),
-      )
-    );
-  } catch {
-    return false;
-  }
-}

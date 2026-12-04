@@ -17,6 +17,10 @@ import VideoGuide from "./VideoGuide";
 import { faceInsideGuide } from "../lib/captureGuide";
 import { drawCameraFrame } from "../lib/cameraFrame";
 import { detectsHeadTurn } from "../lib/cameraOrientation";
+import {
+  cameraPermissionMessage,
+  isCameraPermissionDenied,
+} from "../lib/cameraPermission";
 import { checkIdDocument } from "../lib/idDocumentOcr";
 import type { IdDocumentCheck } from "../lib/idDocument";
 import {
@@ -182,6 +186,7 @@ export default function FaceIdentityVerification({
   const completingRef = useRef(false);
   const autoStartKeyRef = useRef("");
   const capturePreviewRef = useRef("");
+  const retryCameraRef = useRef<HTMLButtonElement>(null);
 
   const [modelsReady, setModelsReady] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -218,6 +223,11 @@ export default function FaceIdentityVerification({
     () => actions.map((item) => ACTION_LABELS[item]).join(" → "),
     [actions],
   );
+
+  useEffect(() => {
+    if (cameraUnavailable && !cameraOpen && !busy && !disabled)
+      retryCameraRef.current?.focus();
+  }, [busy, cameraOpen, cameraUnavailable, disabled]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -356,12 +366,14 @@ export default function FaceIdentityVerification({
     idQualityRef.current = null;
     idFaceAvailableRef.current = false;
     setCameraOpen(true);
+    setCameraUnavailable(false);
     setPendingResult(null);
     setBusy(true);
     setError("");
     setStatus(
       "Initializing fullscreen capture. Preparing verification and camera permission…",
     );
+    let startingCamera = false;
     try {
       await enterBrowserFullscreen();
       if (!activeAttempt(attempt)) return;
@@ -443,21 +455,18 @@ export default function FaceIdentityVerification({
             : "ID details detected. Starting live verification; administrator approval is still required…"
           : "No face photo was found on the ID. Liveness will continue and the application will require manual administrator review.",
       );
+      startingCamera = true;
       await startCamera(selected, attempt);
     } catch (caught) {
       if (!activeAttempt(attempt)) return;
-      stopCamera();
-      exitBrowserFullscreen();
-      const message = cameraErrorMessage(caught);
-      const isCameraProblem =
-        /camera|webcam|permission|browser|apps using/i.test(message);
-      setError(message);
-      if (isCameraProblem) {
-        setCameraUnavailable(true);
-        setStatus(
-          "Live verification is unavailable. Fix camera access, then retry. Verification cannot continue without a captured live image.",
-        );
+      if (startingCamera) {
+        failCamera(caught);
       } else {
+        stopCamera();
+        exitBrowserFullscreen();
+        setError(
+          caught instanceof Error ? caught.message : "The ID could not be checked.",
+        );
         setStatus("ID validation failed.");
       }
     } finally {
@@ -474,16 +483,24 @@ export default function FaceIdentityVerification({
       : "Desktop/Laptop";
   }
 
+  function failCamera(caught: unknown) {
+    stopCamera();
+    exitBrowserFullscreen();
+    setCameraOpen(false);
+    setCameraUnavailable(true);
+    setError(cameraErrorMessage(caught));
+    setStatus("Live verification needs a working camera. Retry when it is available.");
+  }
+
   function cameraErrorMessage(caught: unknown) {
-    const name = caught instanceof DOMException ? caught.name : "";
-    if (name === "NotAllowedError" || name === "SecurityError")
-      return "Camera permission was denied. Allow camera access in the browser, then retry.";
+    if (isCameraPermissionDenied(caught)) return cameraPermissionMessage;
+    if (!navigator.mediaDevices?.getUserMedia)
+      return "Camera access requires HTTPS and a supported browser.";
+    const name = caught instanceof Error ? caught.name : "";
     if (name === "NotFoundError" || name === "DevicesNotFoundError")
       return "No webcam was detected on this device.";
     if (name === "NotReadableError" || name === "TrackStartError")
       return "The camera is busy or unavailable. Close other apps using it, then retry.";
-    if (!navigator.mediaDevices?.getUserMedia)
-      return "Camera access is not supported by this browser.";
     return caught instanceof Error
       ? caught.message
       : "The camera could not be opened.";
@@ -932,7 +949,10 @@ export default function FaceIdentityVerification({
       </div>
 
       {error && (
-        <div className="mt-4 flex gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+        <div
+          role={cameraOpen ? undefined : "alert"}
+          className="mt-4 flex gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+        >
           <AlertCircle className="mt-0.5 shrink-0" size={18} />
           {error}
         </div>
@@ -944,8 +964,9 @@ export default function FaceIdentityVerification({
       {cameraUnavailable && !complete && (
         <div className="mt-4 flex flex-wrap gap-3">
           <button
+            ref={retryCameraRef}
             type="button"
-            disabled={busy}
+            disabled={busy || disabled}
             onClick={() => void validateIdAndStart()}
             className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700"
           >

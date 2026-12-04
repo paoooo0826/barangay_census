@@ -28,4 +28,5 @@ export default defineConfig([
       '@typescript-eslint/no-explicit-any': 'off',
     },
   },
+  { files: ['supabase/functions/**/*.ts'], languageOptions: { globals: globals.deno } },
 ])
