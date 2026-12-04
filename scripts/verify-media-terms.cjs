@@ -347,9 +347,9 @@ const canvasSetup = w => {
   });
   t.w.__denyCamera=true;
   await t.tick(()=>button(t.w,'Take live photo').click());
-  check(t.w.document.querySelector('[role=alert]')?.textContent.includes('permission was denied') && button(t.w,'Retry photo'),'Denied ID camera permission shows recovery instructions and a retry action');
+  check(t.w.document.querySelector('[role=alert]')?.textContent.includes('Camera access was denied') && !t.w.document.querySelector('[role=dialog]') && !button(t.w,'Retry camera').disabled,'Denied ID camera permission closes the overlay and leaves an enabled retry');
   t.w.__denyCamera=false;
-  await t.tick(()=>button(t.w,'Retry photo').click());
+  await t.tick(()=>button(t.w,'Retry camera').click());
   await t.tick();
   check(button(t.w,'Capture').disabled && !!t.w.document.querySelector('video').srcObject,'ID capture stays disabled until the first usable frame');
   const oldTrack=t.w.__track;

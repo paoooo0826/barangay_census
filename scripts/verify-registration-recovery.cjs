@@ -68,7 +68,8 @@ function appSetup(
     w.__hasCensus = Boolean(hasCensus);
     w.__recovery = Boolean(recovery);
     if (pending) {
-      w.sessionStorage.setItem(
+      const store = pending === "saved" || pending === "expired" ? w.localStorage : w.sessionStorage;
+      store.setItem(
         "pendingResidentVerification:resident",
         JSON.stringify({
           userId: pending === "other" ? "other" : "resident",
@@ -78,6 +79,7 @@ function appSetup(
           frontImagePath: "resident/attempt/front.jpg",
           backImagePath: "resident/attempt/back.jpg",
           capturedFacePath: "resident/attempt/face.jpg",
+          expiresAt: pending === "expired" ? Date.now() - 1 : undefined,
         }),
       );
     }
@@ -200,6 +202,8 @@ async function close(t) {
     ["#/resident", {}, "#/resident/register"],
     ["#/resident", { pending: "other" }, "#/resident/register"],
     ["#/resident", { pending: "valid" }, "#/resident/census"],
+    ["#/resident", { pending: "saved" }, "#/resident/census"],
+    ["#/resident", { pending: "expired" }, "#/resident/register"],
     ["#/resident", { hasCensus: true }, "#/resident/dashboard"],
     [validLink, { signedIn: true }, "#/resident/register"],
     [validLink, { signedIn: true, hasCensus: true }, "#/resident/dashboard"],

@@ -11,6 +11,10 @@ import {
 import VideoGuide from "./VideoGuide";
 import { idGuide, inspectIdFrame } from "../lib/captureGuide";
 import { drawCameraFrame } from "../lib/cameraFrame";
+import {
+  cameraPermissionMessage,
+  isCameraPermissionDenied,
+} from "../lib/cameraPermission";
 
 const FRAME_TIMEOUT_MS = 8_000;
 const STREAM_STOPPED_MESSAGE =
@@ -18,8 +22,6 @@ const STREAM_STOPPED_MESSAGE =
 
 function cameraErrorMessage(caught: unknown) {
   const name = caught instanceof DOMException ? caught.name : "";
-  if (name === "NotAllowedError" || name === "SecurityError")
-    return "Camera permission was denied. Allow camera access in browser settings, then retry, or close and upload a photo.";
   if (name === "NotFoundError")
     return "No camera is available. Connect a camera or close and upload an ID photo.";
   if (name === "NotReadableError")
@@ -272,7 +274,15 @@ export default function IdCameraCapture({
         await new Promise((resolve) => window.setTimeout(resolve, 220));
       }
     } catch (caught) {
-      failCapture(token, cameraErrorMessage(caught));
+      if (generationRef.current !== token) return;
+      const denied = isCameraPermissionDenied(caught);
+      failCapture(
+        token,
+        denied
+          ? `${cameraPermissionMessage} You can also upload an ID photo.`
+          : cameraErrorMessage(caught),
+      );
+      if (denied) setOpen(false);
     }
   }
 
@@ -285,8 +295,11 @@ export default function IdCameraCapture({
         className="inline-flex items-center justify-center gap-2 rounded-xl bg-pine-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-pine-800 disabled:opacity-50"
       >
         <Camera size={18} />
-        Take live photo
+        {error && !open ? "Retry camera" : "Take live photo"}
       </button>
+      {!open && error && (
+        <p role="alert" className="basis-full text-sm text-red-700">{error}</p>
+      )}
       {open && (
         <CapturePortal active>
           <div

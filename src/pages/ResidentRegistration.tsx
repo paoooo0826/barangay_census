@@ -22,6 +22,7 @@ import IdCameraCapture from "../components/IdCameraCapture";
 import { GOVERNMENT_ID_TYPES } from "../lib/idDocument";
 import { useAuth } from "../context/AuthContext";
 import { supabase } from "../lib/supabase";
+import { savePendingResidentVerification, type StoredVerification } from "../lib/pendingResidentVerification";
 
 interface RegistrationProps {
   email: string;
@@ -29,24 +30,6 @@ interface RegistrationProps {
   onBack: () => void;
 }
 type RegistrationField = "idType" | "frontImage" | "backImage";
-
-interface StoredVerification {
-  userId: string;
-  idType: string;
-  frontImagePath: string;
-  backImagePath: string;
-  capturedFacePath: string | null;
-  isMatched: boolean;
-  matchDistance: number;
-  similarityScore: number;
-  livenessPassed: boolean;
-  livenessActions: FaceVerificationResult["livenessActions"];
-  recommendation: FaceVerificationResult["recommendation"];
-  verificationStatus: FaceVerificationResult["verificationStatus"];
-  verificationReason?: string;
-  deviceType: FaceVerificationResult["deviceType"];
-  idQuality: FaceVerificationResult["idQuality"];
-}
 
 const STORAGE_BUCKET = "resident-verification";
 const ID_TYPES = GOVERNMENT_ID_TYPES;
@@ -263,16 +246,14 @@ export default function ResidentRegistration({
         deviceType: result.deviceType,
         idQuality: result.idQuality,
       };
-      sessionStorage.removeItem("pendingResidentVerification");
-      sessionStorage.setItem(
-        `pendingResidentVerification:${user.id}`,
-        JSON.stringify(stored),
-      );
+      savePendingResidentVerification(user.id, stored);
       setComplete(true);
       setStep(3);
     } catch (caught) {
-      if (uploadedPaths.length > 0)
-        await supabase.storage.from(STORAGE_BUCKET).remove(uploadedPaths);
+      if (uploadedPaths.length > 0) {
+        // Cleanup is best effort here; the scheduled worker handles interrupted attempts.
+        try { await supabase.storage.from(STORAGE_BUCKET).remove(uploadedPaths); } catch { /* Retry on the server. */ }
+      }
       if (stillActive())
         setError(
           caught instanceof Error

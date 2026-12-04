@@ -255,7 +255,7 @@ function changeValue(w, field, value) {
 
   const emptyApi = `export const supabase={from:()=>({select(){return this},eq(){return this},order(){return this},maybeSingle:async()=>({data:null,error:null}),then:resolve=>Promise.resolve({data:[],error:null}).then(resolve)})};`;
   const censusGuideApi = `
-    window.__draftRow=null;window.__calls=[];window.__censusUploads=[];
+    window.__draftRow=null;window.__calls=[];window.__censusUploads=[];window.__censusRemovals=[];
     sessionStorage.setItem('pendingResidentVerification:u0',JSON.stringify({
       userId:'u0',idType:'PhilSys ID',frontImagePath:'u0/test-front.jpg',backImagePath:'u0/test-back.jpg',
       capturedFacePath:'u0/test-face.jpg',isMatched:true,matchDistance:0.2,livenessPassed:true,
@@ -272,11 +272,12 @@ function changeValue(w, field, value) {
           return {data:window.__draftRow,error:null};
         }
         if(name==='check_resident_duplicate')return {data:{duplicate:false},error:null};
-        if(name==='save_resident_census')return {data:{id:'test-resident',tracking_number:'TEST-GUIDE-001'},error:null};
+        if(name==='save_resident_census')return window.__dropSaveResponse ? {data:null,error:{message:'Connection lost'},status:0} : {data:{id:'test-resident',tracking_number:'TEST-GUIDE-001'},error:null};
         throw new Error('Unexpected RPC '+name);
       },
       storage:{from:bucket=>({createSignedUrl:async(path)=>({data:{signedUrl:'https://fixture.invalid/'+path},error:null}),
-        upload:async(path,file)=>{window.__censusUploads.push({bucket,path,file});return {error:null}}})}
+        upload:async(path,file)=>{window.__censusUploads.push({bucket,path,file});return {error:null}},
+        remove:async(paths)=>{window.__censusRemovals.push(...paths);return {error:null}}})}
     };`;
   const c = await render(
     `import {createRoot} from 'react-dom/client';import CensusForm from './src/pages/CensusForm';let root=createRoot(document.getElementById('root'));window.location.hash='/resident/census';window.__dashboardVisits=0;window.__mount=()=>root.render(<CensusForm onDashboard={()=>window.__dashboardVisits++} onLogout={()=>{}}/>);window.__unmount=()=>root.unmount();window.__remount=()=>{root.unmount();root=createRoot(document.getElementById('root'));window.__mount()};`,
@@ -426,6 +427,15 @@ function changeValue(w, field, value) {
       c.w.__calls.length === callsBeforeHelp,
     "Opening and closing census help preserves the route, focus, draft fields, and attached photo without sending a request",
   );
+  c.w.__dropSaveResponse = true;
+  await c.tick(submitCensus);
+  check(
+    cd.body.textContent.includes("couldn't confirm whether your census was saved") &&
+      c.w.__censusUploads.length === 1 && !c.w.__censusRemovals.length &&
+      c.w.__dashboardVisits === 0 && c.w.localStorage.getItem("pendingResidentVerification:u0"),
+    "Lost submission response preserves uploaded photos and the checkpoint",
+  );
+  c.w.__dropSaveResponse = false;
   await c.tick(submitCensus);
   const submission = c.w.__calls.find(({ name }) => name === "save_resident_census");
   check(

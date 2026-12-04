@@ -9,9 +9,8 @@ export default function FaceVerificationLoader(props: FaceVerificationProps) {
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const generation = useRef(0);
-  const shouldLoad = Boolean(
-    props.idFrontFile && (requested || props.autoStart),
-  );
+  const hasFront = Boolean(props.idFrontFile || props.idFrontPreview);
+  const shouldLoad = hasFront && (requested || Boolean(props.autoStart));
   useEffect(() => {
     if (!shouldLoad || Component) return;
     const current = ++generation.current;
@@ -58,7 +57,7 @@ export default function FaceVerificationLoader(props: FaceVerificationProps) {
       ) : (
         <button
           type="button"
-          disabled={!props.idFrontFile || props.disabled}
+          disabled={!hasFront || props.disabled}
           className="mt-4 rounded-xl bg-pine-800 px-4 py-3 font-semibold text-white disabled:opacity-50"
           onClick={() => {
             setRequested(true);

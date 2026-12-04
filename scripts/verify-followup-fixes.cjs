@@ -167,7 +167,9 @@ async function render(source, mock = "", cameraStub = false, options = {}) {
         Object.defineProperty(w.navigator, "mediaDevices", {
           value: {
             getUserMedia: () =>
-              new Promise(
+              w.__denyCamera
+                ? Promise.reject(new w.DOMException("Denied", "NotAllowedError"))
+                : new Promise(
                 (resolve) =>
                   (w.__releaseCamera = () =>
                     resolve({
@@ -588,11 +590,20 @@ async function autoStartRecoveryChecks() {
     start && !start.disabled && !start.className.includes("sr-only") && w.__trackStops === 1,
     "Closing an automatically opened camera leaves a visible restart button for the same ID",
   );
+  w.__denyCamera = true;
   await tick(() => start.click());
+  const retry = button("Retry camera");
+  check(
+    retry && !retry.disabled && w.document.activeElement === retry &&
+      !w.document.querySelector('[role="dialog"]'),
+    "Denying live camera access closes the overlay and focuses Retry camera",
+  );
+  w.__denyCamera = false;
+  await tick(() => retry.click());
   await tick(() => w.__releaseCamera());
   await tick(() => w.__paint());
   check(
-    w.__documentCalls === 2 && w.document.querySelector("video")?.srcObject,
+    w.__documentCalls === 3 && w.document.querySelector("video")?.srcObject,
     "The restart button opens a fresh stream without replacing the ID photos",
   );
   w.__idGate = false;
@@ -605,7 +616,7 @@ async function autoStartRecoveryChecks() {
   await tick(() => w.__releaseCamera());
   await tick(() => w.__paint());
   check(
-    w.__documentCalls === 3 && w.__releaseCamera !== oldPermission &&
+    w.__documentCalls === 4 && w.__releaseCamera !== oldPermission &&
       w.document.querySelector("video")?.srcObject &&
       !button("Confirm Photo") && !w.__verified.length,
     "Retake discards the unconfirmed selfie and reopens live verification for the same ID",
@@ -904,14 +915,16 @@ async function idGateChecks() {
 
 async function registrationSaveChecks() {
   const mock = `window.__uploads=[];window.__removals=[];const session={user:{id:'resident',email:'resident@test.invalid'}};
-    export const supabase={rpc:async()=>({data:{document:null,acceptance:{user_id:'admin',terms_document_id:'fixture-terms',accepted_at:'2026-10-12T00:00:00Z'}},error:null}),auth:{getSession:async()=>({data:{session},error:null}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}})},
+    export const supabase={rpc:async()=>({data:{document:null,acceptance:{user_id:'admin',terms_document_id:'fixture-terms',accepted_at:'2026-10-12T00:00:00Z'}},error:null}),auth:{getSession:async()=>({data:{session},error:null}),onAuthStateChange:(handler)=>{window.__sessionChanged=handler;return {data:{subscription:{unsubscribe(){}}}}},signOut:async()=>{window.__sessionChanged("SIGNED_OUT",null);return {error:null}}},
       from:()=>({select(){return this},eq(){return this},maybeSingle:async()=>({data:null,error:null})}),
       storage:{from:()=>({upload:async path=>{window.__uploads.push(path);return window.__uploadMode==='hold'?new Promise(resolve=>window.__finishUpload=()=>resolve({error:null})):
         window.__uploadMode==='fail' && path.includes('id-back')?{error:new Error('Back photo upload failed')}:{error:null}},
         remove:async paths=>{window.__removals.push(...paths);return{error:null}}})}};`;
-  const source = `import {createRoot} from 'react-dom/client';import {AuthProvider} from './src/context/AuthContext';
+  const source = `import {createRoot} from 'react-dom/client';import {AuthProvider,useAuth} from './src/context/AuthContext';
+    import {readPendingResidentVerification} from './src/lib/pendingResidentVerification';
+    function SessionProbe(){const auth=useAuth();window.__signOut=auth.signOut;window.__readPending=readPendingResidentVerification;return null;}
     import Registration from './src/pages/ResidentRegistration';const root=createRoot(document.getElementById('root'));
-    window.__mount=()=>root.render(<AuthProvider><Registration email='' onDashboard={()=>{}} onBack={()=>{}}/></AuthProvider>);
+    window.__mount=()=>root.render(<AuthProvider><SessionProbe/><Registration email='' onDashboard={()=>{}} onBack={()=>{}}/></AuthProvider>);
     window.__unmount=()=>root.unmount();window.__result={file:new File(['face'],'face.jpg',{type:'image/jpeg'}),matched:false,
       matchDistance:0,similarityScore:0,livenessPassed:true,livenessActions:['blink_twice','turn_left','smile'],recommendation:'manual_review',
       verificationStatus:'passed',deviceType:'Mobile',idQuality:{brightness:128,blurVariance:100,faceAreaRatio:0.1,detectedFaces:0}};`;
@@ -934,7 +947,7 @@ async function registrationSaveChecks() {
   await tick(() => w.__finishUpload());
   await w.__saving;
   check(
-    !w.sessionStorage.getItem("pendingResidentVerification:resident") &&
+    !w.localStorage.getItem("pendingResidentVerification:resident") &&
       !w.document.body.textContent.includes("Identity files saved"),
     "Reset during upload cannot store cancelled verification or advance to completion",
   );
@@ -951,7 +964,7 @@ async function registrationSaveChecks() {
   await w.__saving;
   await tick();
   check(
-    !w.sessionStorage.getItem("pendingResidentVerification:resident") &&
+    !w.localStorage.getItem("pendingResidentVerification:resident") &&
       w.document.body.textContent.includes("Back photo upload failed"),
     "Partial upload failure leaves registration incomplete and displays the actual error",
   );
@@ -962,7 +975,7 @@ async function registrationSaveChecks() {
   await w.__saving;
   await tick();
   const stored = JSON.parse(
-    w.sessionStorage.getItem("pendingResidentVerification:resident"),
+    w.localStorage.getItem("pendingResidentVerification:resident"),
   );
   check(
     stored.frontImagePath &&
@@ -970,6 +983,12 @@ async function registrationSaveChecks() {
       stored.capturedFacePath &&
       w.document.body.textContent.includes("Identity files saved"),
     "Registration advances only after all three files have uploaded and paths are stored",
+  );
+  await tick(() => w.__signOut());
+  check(
+    w.__readPending("resident")?.frontImagePath === stored.frontImagePath &&
+      w.__readPending("another-account") === null,
+    "Explicit sign-out preserves the checkpoint for its owner only",
   );
   check(
     t.errors.length === 0,
