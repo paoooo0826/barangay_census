@@ -476,7 +476,7 @@ export default function ResidentDashboard({
               onHome={goHome}
             />
           </div>
-          <div className="relative flex shrink-0 gap-2">
+          <div className="flex shrink-0 gap-2">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
