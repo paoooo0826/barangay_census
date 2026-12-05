@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Bell,
   CalendarDays,
@@ -6,11 +6,11 @@ import {
   FileText,
   Info,
   Loader2,
-  X,
 } from "lucide-react";
 
 import { useMessagingUpdates } from "../hooks/useMessagingUpdates";
 import PaginationControls from "./PaginationControls";
+import NotificationPopover from "./NotificationPopover";
 import { useDismissible } from "../hooks/useDismissible";
 import { supabase } from "../lib/supabase";
 import type {
@@ -73,6 +73,7 @@ export default function ResidentNotifications({
   const [total, setTotal] = useState(0);
   const [filter, setFilter] = useState<NotificationFilter>("all");
   const [open, setOpen] = useState(false);
+  const dropdownId = useId();
   const panelRef = useDismissible<HTMLDivElement>(open, () => setOpen(false));
   const [loading, setLoading] = useState(false);
   const [marking, setMarking] = useState(false);
@@ -229,12 +230,13 @@ export default function ResidentNotifications({
   };
 
   return (
-    <div className="relative" ref={panelRef}>
+    <div className="md:relative" ref={panelRef}>
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
         aria-label="Open notifications"
         aria-expanded={open}
+        aria-controls={open ? dropdownId : undefined}
         className={`icon-button relative ${open ? "border-pine-300 bg-pine-50 text-pine-700" : "border-slate-200 bg-white text-slate-600"}`}
       >
         <Bell size={18} />
@@ -246,22 +248,12 @@ export default function ResidentNotifications({
       </button>
 
       {open && (
-        <div className="absolute right-0 top-14 z-[80] max-h-[calc(100dvh-7rem)] w-[min(calc(100vw-3rem),24rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl">
-          <div className="flex items-start justify-between gap-3 border-b border-slate-200 p-4">
-            <div>
-              <h2 className="font-bold text-slate-900">Notifications</h2>
-              <p className="text-xs text-slate-500">Your Barangay Updates</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              aria-label="Close notifications"
-              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
-            >
-              <X size={18} />
-            </button>
-          </div>
-
+        <NotificationPopover
+          id={dropdownId}
+          title="Notifications"
+          subtitle="Your Barangay Updates"
+          onClose={() => setOpen(false)}
+        >
           <div className="flex flex-wrap gap-2 border-b border-slate-100 p-3">
             {availableFilters.map((item) => (
               <button
@@ -281,7 +273,7 @@ export default function ResidentNotifications({
             </p>
           )}
 
-          <div className="max-h-[50dvh] overflow-y-auto">
+          <div>
             {loading ? (
               <div className="flex items-center justify-center gap-2 p-10 text-sm text-slate-500">
                 <Loader2 className="animate-spin" size={18} /> Loading…
@@ -338,7 +330,7 @@ export default function ResidentNotifications({
               Mark all as read
             </button>
           </div>
-        </div>
+        </NotificationPopover>
       )}
     </div>
   );

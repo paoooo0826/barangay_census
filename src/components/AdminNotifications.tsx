@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useMessagingUpdates } from "../hooks/useMessagingUpdates";
 import { useAuth } from "../context/AuthContext";
-import { Bell, X } from "lucide-react";
+import { Bell } from "lucide-react";
 import { useDismissible } from "../hooks/useDismissible";
 import { supabase } from "../lib/supabase";
 import { errorMessage } from "../lib/community";
 import { paymentTime } from "../lib/payments";
 import { navigateHash } from "../hooks/useHashRoute";
 import PaginationControls from "./PaginationControls";
+import NotificationPopover from "./NotificationPopover";
 interface Event {
   id: string;
   category: string;
@@ -24,6 +25,7 @@ interface Feed {
 }
 export default function AdminNotifications() {
   const { user } = useAuth();
+  const dropdownId = useId();
   const [open, setOpen] = useState(false),
     [page, setPage] = useState(1),
     [unread, setUnread] = useState(false);
@@ -132,12 +134,13 @@ export default function AdminNotifications() {
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
   }
   return (
-    <div className="relative" ref={panel}>
+    <div className="md:relative" ref={panel}>
       <button
         type="button"
         className="icon-button relative"
         aria-label="Admin notifications"
         aria-expanded={open}
+        aria-controls={open ? dropdownId : undefined}
         onClick={() => {
           setOpen((v) => !v);
           void load();
@@ -151,20 +154,12 @@ export default function AdminNotifications() {
         )}
       </button>
       {open && (
-        <div className="absolute right-0 top-14 z-[80] max-h-[75dvh] w-[min(90vw,26rem)] overflow-y-auto rounded-2xl border bg-white p-4 shadow-xl">
-          <div className="flex items-center justify-between">
-            <h2 className="font-bold">
-              Admin Notifications ({feed.unread_count} Unread)
-            </h2>
-            <button
-              type="button"
-              aria-label="Close notifications"
-              onClick={() => setOpen(false)}
-            >
-              <X size={20} />
-            </button>
-          </div>
-          <label className="my-3 flex items-center gap-2 text-sm">
+        <NotificationPopover
+          id={dropdownId}
+          title={`Admin Notifications (${feed.unread_count} Unread)`}
+          onClose={() => setOpen(false)}
+        >
+          <label className="my-3 flex items-center gap-2 px-4 text-sm">
             <input
               type="checkbox"
               checked={unread}
@@ -176,7 +171,7 @@ export default function AdminNotifications() {
             Unread Only
           </label>
           {error && (
-            <p role="alert" className="text-sm text-red-700">
+            <p role="alert" className="px-4 text-sm text-red-700">
               {error}
             </p>
           )}
@@ -184,7 +179,7 @@ export default function AdminNotifications() {
             type="button"
             disabled={busy || !feed.unread_count}
             onClick={() => void mark(null)}
-            className="mb-3 text-sm font-bold text-pine-700 underline disabled:opacity-40"
+            className="mb-3 px-4 text-sm font-bold text-pine-700 underline disabled:opacity-40"
           >
             Mark All as Read
           </button>
@@ -194,7 +189,7 @@ export default function AdminNotifications() {
               type="button"
               disabled={busy}
               onClick={() => openItem(item)}
-              className={`block w-full border-t p-3 text-left ${item.is_read ? "bg-white" : "bg-pine-50"}`}
+              className={`block w-full border-t border-slate-100 px-4 py-3 text-left ${item.is_read ? "bg-white" : "bg-pine-50"}`}
             >
               <strong className="text-sm">{item.title}</strong>
               <span className="mt-1 block text-xs">{item.message}</span>
@@ -213,7 +208,7 @@ export default function AdminNotifications() {
             pageSize={20}
             onPageChange={setPage}
           />
-        </div>
+        </NotificationPopover>
       )}
     </div>
   );
